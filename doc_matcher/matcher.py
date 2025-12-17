@@ -9,6 +9,8 @@ from doc_matcher.models import (
 )
 from doc_matcher.normalize import SignalExtractor
 from doc_matcher.scoring import ScoringEngine
+from doc_matcher.security.config import SecurityConfig
+from doc_matcher.security.resources import set_resource_limits, timeout_handler
 
 
 class DocumentMatcher:
@@ -16,13 +18,36 @@ class DocumentMatcher:
     Matches documents to samples using weighted scoring and transitive grouping.
     """
     
-    def __init__(self, samples: List[Dict[str, Any]]):
+    def __init__(
+        self,
+        samples: List[Dict[str, Any]],
+        config: Optional[SecurityConfig] = None
+    ):
         """
         Initialize the matcher with sample descriptions.
         
         Args:
             samples: List of sample description dictionaries
+            config: Optional security configuration
         """
+        self.config = config or SecurityConfig()
+        
+        # Validate sample count
+        if len(samples) > self.config.max_samples:
+            raise ValueError(
+                f"Too many samples: {len(samples)} (max: {self.config.max_samples})"
+            )
+        
+        # Set resource limits
+        try:
+            set_resource_limits(
+                memory_mb=512,  # Could come from config
+                cpu_time=self.config.operation_timeout
+            )
+        except Exception:
+            # Resource limits may not be available on all systems
+            pass
+        
         self.extractor = SignalExtractor()
         self.scorer = ScoringEngine()
         
@@ -52,15 +77,29 @@ class DocumentMatcher:
         Returns:
             The document ID
         """
+        # Check document limit
+        if len(self.documents) >= self.config.max_documents:
+            raise ValueError(
+                f"Document limit reached: {len(self.documents)} (max: {self.config.max_documents})"
+            )
+        
         if doc_id is None:
             doc_id = f"D{len(self.documents) + 1}"
         
-        # Extract signals
-        doc = self.extractor.extract_document_signals(doc_id, document)
-        self.documents.append(doc)
-        
-        # Recompute all matches (acceptable for small scale)
-        self._recompute_matches()
+        # Add timeout protection for document processing
+        try:
+            with timeout_handler(30):  # 30 second timeout per document
+                # Extract signals
+                doc = self.extractor.extract_document_signals(doc_id, document)
+                self.documents.append(doc)
+                
+                # Recompute all matches (acceptable for small scale)
+                self._recompute_matches()
+        except TimeoutError as e:
+            # Remove the document if processing timed out
+            if len(self.documents) > 0 and self.documents[-1].doc_id == doc_id:
+                self.documents.pop()
+            raise ValueError(f"Document processing timed out: {e}")
         
         return doc_id
     

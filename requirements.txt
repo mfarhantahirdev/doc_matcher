@@ -1,3 +1,12 @@
-# No external dependencies required
-# Python 3.7+ standard library only
+# Core dependencies
+jsonschema>=4.0.0,<5.0.0
+cryptography>=41.0.0
+
+# Development dependencies (install with: pip install -r requirements-dev.txt)
+# pytest>=7.0.0
+# pytest-cov>=4.0.0
+# black>=23.0.0
+# mypy>=1.0.0
+# bandit>=1.7.0
+# safety>=2.0.0
 
